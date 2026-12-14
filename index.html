@@ -55,7 +55,7 @@
   .win-h em{font-style:normal;color:var(--amber);font-size:12px;font-weight:500}
   .hour{display:flex;align-items:stretch;gap:6px;margin-bottom:4px}
   .hour>label{width:40px;font-size:12px;color:var(--sub);padding-top:8px;flex:0 0 auto}
-  .cells{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;flex:1;touch-action:none;user-select:none;-webkit-user-select:none}
+  .cells{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;flex:1;touch-action:none;user-select:none;-webkit-user-select:none}
   .cell{height:38px;border-radius:6px;background:#fff;border:1px solid var(--line);font-size:10px;color:var(--sub);display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;position:relative}
   .cell.blk{background:repeating-linear-gradient(45deg,#f6c9c4,#f6c9c4 4px,var(--red-soft) 4px,var(--red-soft) 8px);border-color:#efb3ac;color:var(--red)}
   .cell.has{background:var(--green-soft);border-color:#a7dcb9;color:var(--green);font-weight:700}
@@ -131,7 +131,7 @@
   <section id="tab-cal" class="hidden">
     <div class="card">
       <h2>안 되는 시간 칠하기</h2>
-      <p class="hint">칸을 누르거나 손가락으로 쭉 그으면 <b style="color:var(--red)">빨간 줄무늬(불가)</b>가 돼요. 다시 누르면 풀려요. 한 칸 = 5분이에요. 초록 숫자는 그 시간에 잡힌 학생 수예요.</p>
+      <p class="hint">칸을 누르거나 손가락으로 쭉 그으면 <b style="color:var(--red)">빨간 줄무늬(불가)</b>가 돼요. 다시 누르면 풀려요. 한 칸 = 15분이에요. 초록 숫자는 그 시간에 잡힌 학생 수예요.</p>
       <div class="days" id="days"></div>
       <div id="dayView"></div>
       <div class="legend"><span><i></i>가능</span><span><i style="background:var(--red-soft);border-color:#efb3ac"></i>불가</span><span><i style="background:var(--green-soft);border-color:#a7dcb9"></i>점검 잡힘</span></div>
@@ -214,7 +214,7 @@ function windowsFor(d){
   if (d === 22) return [{s:540,e:720,label:'09:00~12:00'},{s:720,e:810,label:'12:00~13:30'},{s:810,e:840,label:'13:30~14:00',note:'재점검·미점검자용'}];
   return [];
 }
-const STEP = 5;
+const STEP = 15;
 const isReserveOnly = (d,t) => d === 22 && t >= 810; // 재점검 시간대는 추천하지 않음
 
 /* ===== 저장 ===== */
@@ -231,7 +231,8 @@ function load(){
   return Object.assign({blocked:[],apps:[]}, DEF);
 }
 function save(){ localStorage.setItem(KEY, JSON.stringify(S)); }
-let blockedSet = new Set(S.blocked);
+let blockedSet = new Set(S.blocked.map(fixKey));
+function fixKey(k){ const [d,t] = String(k).split('-').map(Number); return d+'-'+Math.floor(t/15)*15; }
 function syncBlocked(){ S.blocked = [...blockedSet]; save(); }
 
 /* ===== 시간 도우미 ===== */
@@ -359,7 +360,7 @@ function cardHTML(a){
   if (mates.length) warns.push('👥 룸메이트: ' + mates.map(m => `${esc(m.name)} (${fmt(m.d,snap(m.t))}, ${ST[m.status]})`).join(', '));
   const load = loadAt(a.d,a.t,a.id);
   if (isReserveOnly(a.d,a.t)) warns.push('ℹ️ 12/22 13:30~14:00은 원래 재점검·미점검자용 시간이에요');
-  if (j.ok && load) warns.push(`같은 5분 칸에 ${load}명 더 있어요`);
+  if (j.ok && load) warns.push(`같은 15분 칸에 ${load}명 더 있어요`);
 
   if (a.status === 'new' || a.status === 'confirmed'){
     if (j.ok){
@@ -474,7 +475,7 @@ function renderDayView(){
       h += `<div class="hour"><label>${hm(hs)}</label><div class="cells">` +
         Array(lead).fill('<div></div>').join('') +
         row.map(t => { const n = S.apps.filter(a=>a.d===d && snap(a.t)===t && a.status!=='adjust').length; const bl = blockedSet.has(key(d,t));
-          return `<div class="cell ${bl?'blk':''} ${n?'has':''}" data-t="${t}">${n?`<span class="n">${n}</span>`:''}<span>:${pad(t%60)}</span></div>`; }).join('') +
+          return `<div class="cell ${bl?'blk':''} ${n?'has':''}" data-t="${t}">${n?`<span class="n">${n}</span>`:''}<span>${hm(t)}</span></div>`; }).join('') +
         `</div></div>`;
     }
     h += `</div>`;
@@ -558,7 +559,7 @@ importFile.onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   try{ const s = JSON.parse(await f.text()); if (!Array.isArray(s.apps)) throw 0;
     if (!confirm('지금 기록을 백업 파일 내용으로 바꿀까요?')) return;
-    S = Object.assign({blocked:[],apps:[]}, DEF, s); blockedSet = new Set(S.blocked); save(); renderAll(); renderSet(); toast('불러왔어요');
+    S = Object.assign({blocked:[],apps:[]}, DEF, s); blockedSet = new Set(S.blocked.map(fixKey)); save(); renderAll(); renderSet(); toast('불러왔어요');
   }catch(err){ toast('백업 파일이 아니에요'); }
   e.target.value='';
 };
@@ -590,7 +591,7 @@ let tt; function toast(m){ const t = document.getElementById('toast'); t.textCon
 renderSet();
 renderApps();
 // 다른 탭에서 돌아오면 최신 상태로
-document.addEventListener('visibilitychange', () => { if (!document.hidden){ S = load(); blockedSet = new Set(S.blocked); renderAll(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden){ S = load(); blockedSet = new Set(S.blocked.map(fixKey)); renderAll(); } });
 </script>
 </body>
 </html>
