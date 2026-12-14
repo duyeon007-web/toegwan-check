@@ -276,6 +276,7 @@ function suggest(a, n=3){
 
 /* ===== 문자 읽기 ===== */
 function parseSMS(text){
+  text = String(text).replace(/\+/g,' ').replace(/\s*-?\s*(?=(학번|이름|동|호실|점검요청시간|연락처)\s*(\(|:|：))/g, '\n- ');
   const parts = text.split(/(?=생활관\s*정기퇴관\s*점검이\s*접수)/);
   const out = [];
   for (const p of parts){
