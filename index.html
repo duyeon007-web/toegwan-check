@@ -220,14 +220,17 @@ const isReserveOnly = (d,t) => d === 22 && t >= 810; // 재점검 시간대는 �
 /* ===== 저장 ===== */
 const KEY = 'toegwan-v1';
 const DEF = {
-  sender: '9A동 동장',
+  sender: '전남대 생활관 9A동 동장',
   roomMin: 724, roomMax: 911,
-  tplOk: '안녕하세요, {호칭}입니다.\n{이름}님({호실}호) 퇴관점검 시간이 {시간}으로 확정되었습니다.\n시간에 맞춰 방 청소와 짐 정리를 마치고 방에서 기다려 주세요.\n점검 전에 생활관 홈페이지에 방 비밀번호 제출도 꼭 부탁드립니다. 감사합니다!',
+  tplOk: '안녕하세요, {호칭}입니다.\n{이름}님({호실}호) 퇴관점검 시간이 {시간}으로 확정되었습니다.\n시간에 맞춰 방 청소와 짐 정리를 마치고 방에서 기다려 주세요.\n혹시 생활관 홈페이지에 방 비밀번호 업데이트를 안 하셨다면 업데이트 부탁드립니다. 감사합니다!',
   tplAdj: '안녕하세요, {호칭}입니다.\n{이름}님({호실}호)께서 신청하신 {요청시간}에는 점검이 어려워 시간 조율 부탁드립니다. 죄송합니다.\n아래 시간 중 가능하신 시간을 답장으로 알려주세요.\n{후보}\n다른 시간이 필요하시면 편하게 말씀해 주세요. 감사합니다!'
 };
 let S = load();
 function load(){
-  try{ const s = JSON.parse(localStorage.getItem(KEY)); if (s) return Object.assign({blocked:[],apps:[]}, DEF, s); }catch(e){}
+  try{ const s = JSON.parse(localStorage.getItem(KEY));
+    if (s && s.sender==='9A동 동장') s.sender = DEF.sender; // 예전 기본값 자동 교체
+    if (s && s.tplOk) s.tplOk = s.tplOk.replace('점검 전에 생활관 홈페이지에 방 비밀번호 제출도 꼭 부탁드립니다. 감사합니다!', '혹시 생활관 홈페이지에 방 비밀번호 업데이트를 안 하셨다면 업데이트 부탁드립니다. 감사합니다!');
+    if (s) return Object.assign({blocked:[],apps:[]}, DEF, s); }catch(e){}
   return Object.assign({blocked:[],apps:[]}, DEF);
 }
 function save(){ localStorage.setItem(KEY, JSON.stringify(S)); }
