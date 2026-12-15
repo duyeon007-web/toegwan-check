@@ -371,7 +371,7 @@ function cardHTML(a){
       const msg = fill(S.tplOk, a);
       body += `<div class="verdict ok">✅ ${fmt(a.d,snap(a.t))} 점검 가능해요</div>`;
       body += `<div class="msg" contenteditable id="msg-${a.id}">${esc(msg)}</div>
-        <div class="row"><button class="btn green" data-act="sendOk" data-id="${a.id}">${a.status==='confirmed'?'확정 문자 다시 보내기':'확정 문자 보내기'}</button><button class="btn ghost sm" data-act="copy" data-id="${a.id}">복사</button></div>`;
+        <div class="row"><button class="btn green" data-act="sendOk" data-id="${a.id}">${a.status==='confirmed'?'확정 문자 다시 보내기':'확정 문자 보내기'}</button><button class="btn ghost sm" data-act="copy" data-id="${a.id}">복사</button>${a.status==='new'?`<button class="btn ghost sm" data-act="silentOk" data-id="${a.id}">이미 연락함 (문자 없이 확정)</button>`:''}</div>`;
     } else {
       const sug = suggest(a);
       body += `<div class="verdict no">❌ ${fmt(a.d,snap(a.t))} — ${j.why}</div>`;
@@ -445,6 +445,7 @@ document.getElementById('appList').addEventListener('click', e => {
     const [d,t] = document.getElementById('chg-'+a.id).value.split('|'); a.d=+d; a.t=+t;
     if (a.status!=='done') a.status='new'; save(); renderAll(); toast('시간을 바꿨어요. 확정 문자를 다시 보내 주세요');
   }
+  if (act==='silentOk'){ a.status='confirmed'; delete a.note; save(); renderAll(); toast('확정으로 바꿨어요'); }
   if (act==='done'){ a.status='done'; save(); renderAll(); }
   if (act==='undone'){ a.status='confirmed'; save(); renderAll(); }
   if (act==='del' && confirm(`${a.name}(${a.room}호) 신청을 지울까요?`)){ S.apps = S.apps.filter(x=>x!==a); save(); renderAll(); }
