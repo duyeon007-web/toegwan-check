@@ -335,6 +335,11 @@ async function connect(url, key){
         confirm('저장소에 이미 다른 기기의 기록이 있어요.\n\n[확인] 저장소 기록으로 맞추기 (이 기기에만 있던 기록은 버려요)\n[취소] 이 기기 기록과 합치기')){
       S = norm(server); resnap(); blockedSet = derive(); localStorage.setItem(KEY, JSON.stringify(S));
     }
+    const hasLocal = S.apps.length || Object.values(S.bmap).some(v => v.b);
+    if (!(server && server.apps && server.apps.length) && hasLocal &&
+        !confirm(`이 기기의 기록(신청 ${S.apps.length}건, 내 일정)을 저장소에 올릴까요?\n\n[확인] 올리기 (진짜 기록일 때)\n[취소] 이 기기 기록을 비우고 연결하기 (연습용 기록일 때)`)){
+      S = norm(null); resnap(); blockedSet = derive(); localStorage.setItem(KEY, JSON.stringify(S));
+    }
     SY = {url, key}; saveSY(); localStorage.removeItem(SKEY+'-pending');
     await syncNow(); renderAll(); renderSet(); toast('✅ 연결됐어요');
   }catch(e){ toast('연결 실패: ' + (e.message && e.message.includes('비밀번호') ? e.message : '주소나 배포 설정을 확인해 주세요')); }
