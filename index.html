@@ -175,7 +175,7 @@ let tt; function toast(m){ const t = document.getElementById('toast'); t.textCon
 
 /* ===== 저장 ===== */
 const K = 'toegwan2', KMODE = 'toegwan2-mode', KDONE = 'toegwan2-done';
-const defS = () => ({students:{}, blocked:[], caps:{}, rooms:'724-731, 801-831, 901-911', total:null, lastImport:0, changedAt:0, sentAt:0, lastResult:null});
+const defS = () => ({students:{}, blocked:[], caps:{}, rooms:'724-731, 801-831, 901-911', census:{}, censusAt:0, lastCensus:null, total:null, lastImport:0, changedAt:0, sentAt:0, lastResult:null});
 function loadS(){
   try{ const s = JSON.parse(localStorage.getItem(K)); if (s) return Object.assign(defS(), s); }catch(e){}
   const s = defS();
@@ -208,7 +208,9 @@ function parseRooms(str){
 /* ===== 동장관리 페이지에서 가져오기 =====
    아래 함수는 '즐겨찾기 버튼'으로 만들어져서 동장관리 페이지 위에서 실행돼요.
    화면의 신청자 표만 읽어서(입력칸 속 날짜·시간·승인 포함) 이 달력으로 넘겨요. */
-function grabber(APP){
+function grabber(APP, KIND){
+  KIND = KIND || 'apply';
+  var CEN = KIND === 'census';
   var docs = [];
   (function walk(d){ docs.push(d); var fs = d.querySelectorAll('iframe,frame'); for (var i = 0; i < fs.length; i++){ try{ if (fs[i].contentDocument) walk(fs[i].contentDocument); }catch(e){} } })(document);
   var rows = [], total = null, page = '';
@@ -221,34 +223,77 @@ function grabber(APP){
       var trs = tables[ti].querySelectorAll('tr'), hs = null, hi = -1;
       for (var i = 0; i < trs.length && i < 5; i++){
         var tx = trs[i].innerText.replace(/\s/g, '');
-        if (tx.indexOf('호실') >= 0 && tx.indexOf('이름') >= 0){ hs = [].map.call(trs[i].children, function(c){ return c.innerText.replace(/\s/g, ''); }); hi = i; break; }
+        var hasRoom = /호실|호수|방번호/.test(tx), hasWho = /이름|성명/.test(tx) || (CEN && /학번|인원/.test(tx));
+        if (hasRoom && hasWho){ hs = [].map.call(trs[i].children, function(c){ return c.innerText.replace(/\s/g, ''); }); hi = i; break; }
       }
       if (!hs) continue;
-      var ix = function(k){ for (var j = 0; j < hs.length; j++) if (hs[j].indexOf(k) >= 0) return j; return -1; };
-      var C = {room: ix('호실'), sid: ix('학번'), name: ix('이름'), phone: ix('연락처'), time: ix('일시'), appr: ix('승인')};
-      if (C.time < 0) C.time = ix('점검');
+      var ix = function(){ for (var a = 0; a < arguments.length; a++) for (var j = 0; j < hs.length; j++) if (hs[j].indexOf(arguments[a]) >= 0) return j; return -1; };
+      var C = CEN ? {room: ix('호실','호수','방번호'), sid: ix('학번'), name: ix('이름','성명'), phone: ix('연락처','전화','휴대'), cnt: ix('인원')}
+                  : {room: ix('호실','호수','방번호'), sid: ix('학번'), name: ix('이름','성명'), phone: ix('연락처','전화','휴대'), time: ix('일시'), appr: ix('승인')};
+      if (!CEN && C.time < 0) C.time = ix('점검');
+      // 한 방의 두 사람이 '호실' 칸을 같이 쓰는(세로로 칸 합치기) 표도 읽을 수 있게 칸 자리를 맞춤
+      var carry = [];
       for (var r = hi + 1; r < trs.length; r++){
-        var cells = trs[r].children; if (cells.length < hs.length) continue;
+        var real = trs[r].children, grid = [], ri = 0, bad = false;
+        for (var col = 0; col < hs.length; col++){
+          if (carry[col] && carry[col].left > 0){ grid[col] = carry[col].cell; carry[col].left--; continue; }
+          var rc = real[ri++]; if (!rc){ bad = true; break; }
+          if (rc.colSpan > 1){ bad = true; break; }
+          grid[col] = rc;
+          if (rc.rowSpan > 1) carry[col] = {cell: rc, left: rc.rowSpan - 1};
+        }
+        if (bad) continue;
         var o = {};
         for (var k in C){
-          var c = cells[C[k]]; if (!c){ o[k] = ''; continue; }
+          var c = grid[C[k]]; if (!c){ o[k] = ''; continue; }
           var els = c.querySelectorAll('input:not([type=checkbox]):not([type=hidden]),select');
           o[k] = els.length ? [].map.call(els, function(e){ return e.tagName === 'SELECT' ? ((e.options[e.selectedIndex] || {}).text || e.value) : e.value; }).join(' ') : c.innerText.trim();
         }
-        if (o.name) rows.push(o);
+        if (CEN ? (o.room && (o.name || o.sid || o.cnt)) : o.name) rows.push(o);
       }
     }
   });
-  if (!rows.length){ alert('신청자 표를 찾지 못했어요. 신청자 목록이 보이는 화면에서 눌러 주세요.'); return; }
-  var data = JSON.stringify({rows: rows, total: total, page: page});
-  var w = window.open(APP + '#import=' + encodeURIComponent(data), 'toegwan');
+  if (!rows.length){ alert(CEN ? '방·이름이 있는 표를 찾지 못했어요. 정기점검 기록(호실별 명단)이 보이는 화면에서 눌러 주세요.' : '신청자 표를 찾지 못했어요. 신청자 목록이 보이는 화면에서 눌러 주세요.'); return; }
+  var data = JSON.stringify({kind: KIND, rows: rows, total: total, page: page});
+  var w = window.open(APP + (CEN ? '#census=' : '#import=') + encodeURIComponent(data), 'toegwan');
   if (!w){
     var ta = document.createElement('textarea'); ta.value = data; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
     alert('새 창이 막혀서 대신 복사했어요. 퇴관점검 달력의 [가져오기] 탭 붙여넣기 칸에 넣어 주세요.');
   }
 }
 const APP_URL = location.origin + location.pathname;
-const bookmarklet = () => 'javascript:' + encodeURIComponent('(' + grabber.toString() + ')(' + JSON.stringify(APP_URL) + ')');
+const bookmarklet = (kind = 'apply') => 'javascript:' + encodeURIComponent('(' + grabber.toString() + ')(' + JSON.stringify(APP_URL) + ',' + JSON.stringify(kind) + ')');
+// 방 번호만 뽑기: '9A동 724호' → '724', '724-1' → '724'
+const roomNo = v => { const m = String(v ?? '').match(/\d{3,4}/); return m ? m[0] : String(v ?? '').replace(/\D/g, ''); };
+
+/* 12월 정기점검 기록에서 방별 인원·명단 가져오기 */
+function importCensus(rows, page){
+  const got = {};
+  rows.forEach(r => {
+    const room = roomNo(r.room); if (!room) return;
+    const g = got[room] = got[room] || {ppl: [], cnt: null};
+    const n = parseInt(String(r.cnt || '').replace(/\D/g, ''), 10);
+    if (!isNaN(n)) g.cnt = n;
+    const name = String(r.name || '').trim(), sid = String(r.sid || '').trim();
+    if ((name || sid) && !g.ppl.some(p => (sid && p.sid === sid) || (!sid && p.name === name)))
+      g.ppl.push({sid, name, phone: String(r.phone || '').replace(/\D/g, '')});
+  });
+  const capChanged = [];
+  Object.keys(got).forEach(room => {
+    const g = got[room], n = g.cnt ?? g.ppl.length;
+    S.census[room] = {n, ppl: g.ppl};
+    const before = roomCap(room);
+    if (n === 2) delete S.caps[room]; else S.caps[room] = n;
+    if (before !== n) capChanged.push(`${room}호 ${before}→${n}명`);
+  });
+  S.censusAt = Date.now();
+  S.lastCensus = {at: Date.now(), rooms: Object.keys(got).length, people: Object.values(got).reduce((a, g) => a + g.ppl.length, 0), capChanged, page};
+  save();
+  return S.lastCensus;
+}
+const censusText = r => `${r.rooms}개 방, ${r.people}명 읽음 → 인원 바뀐 방 ${r.capChanged.length}개`;
+// 정기점검 명단의 사람이 퇴관점검을 신청했는지 (학번 먼저, 없으면 이름으로)
+const applied = (p, room) => list().some(s => (p.sid && s.sid === p.sid) || (p.name && s.name === p.name && s.room === room));
 
 function importRows(rows, total, page){
   let added = 0, same = 0, skipped = 0; const changed = [];
@@ -256,7 +301,7 @@ function importRows(rows, total, page){
     const m = String(r.time || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2})/);
     if (!m || +m[2] !== MONTH){ skipped++; return; }
     const d = +m[3], t = (+m[4])*60 + (+m[5]);
-    const name = String(r.name || '').trim(), room = String(r.room || '').replace(/\D/g, '');
+    const name = String(r.name || '').trim(), room = roomNo(r.room);
     const sid = String(r.sid || '').trim() || (name + '@' + room);
     const ex = S.students[sid];
     let apprText = String(r.appr || '').trim();
@@ -302,7 +347,8 @@ const b64u = bytes => { let s = ''; bytes.forEach(b => s += String.fromCharCode(
 const unb64u = str => { const s = atob(str.replace(/-/g,'+').replace(/_/g,'/')); return Uint8Array.from(s, c => c.charCodeAt(0)); };
 async function packView(){
   const data = {s: list().map(x => [x.sid, x.room, x.name, x.phone, x.d, x.t, x.ok === null ? 2 : x.ok ? 1 : 0, x.apprText]),
-    b: S.blocked, c: S.caps, r: S.rooms, tot: S.total, at: Date.now()};
+    b: S.blocked, c: S.caps, r: S.rooms, tot: S.total, at: Date.now(),
+    cen: Object.fromEntries(Object.entries(S.census).map(([k, v]) => [k, [v.n, v.ppl.map(p => [p.sid, p.name, p.phone])]]))};
   const raw = new TextEncoder().encode(JSON.stringify(data));
   if (typeof CompressionStream === 'undefined') return 'J' + b64u(raw);
   const buf = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
@@ -315,6 +361,7 @@ async function unpackView(str){
   const s = defS();
   data.s.forEach(a => { s.students[a[0]] = {sid:a[0], room:a[1], name:a[2], phone:a[3], d:a[4], t:a[5], ok: a[6] === 2 ? null : !!a[6], apprText:a[7]}; });
   s.blocked = data.b || []; s.caps = data.c || {}; s.rooms = data.r || s.rooms; s.total = data.tot; s.lastImport = data.at; s.sentAt = data.at;
+  Object.entries(data.cen || {}).forEach(([k, v]) => { s.census[k] = {n: v[0], ppl: v[1].map(a => ({sid: a[0], name: a[1], phone: a[2]}))}; });
   return s;
 }
 async function openSend(){
@@ -467,7 +514,15 @@ function roomModal(room){
         <span class="grow"></span><label class="hint" style="margin:0"><input type="checkbox" data-done="${esc(s.sid)}" ${DONE[s.sid]?'checked':''}> 점검 완료</label>
         ${MODE==='manage' ? `<button class="btn sm ghost" style="color:var(--red)" data-del="${esc(s.sid)}">삭제</button>` : ''}</div>
     </div>`).join('') : `<p class="hint">아직 신청한 사람이 없어요.</p>`;
-  if (MODE === 'manage') h += `<h3>이 방 인원</h3><div class="row">${[2,1,0].map(n => `<button class="btn sm ${cap===n?'on':''}" data-cap="${n}">${n ? n+'명' : '점검 없음'}</button>`).join('')}</div>
+  const cen = S.census[room];
+  if (cen){
+    h += `<h3>정기점검 때 이 방 사람 <span class="hint">${cen.n}명</span></h3>`;
+    h += cen.ppl.length ? cen.ppl.map(p => { const ok = applied(p, room);
+      return `<div class="row" style="margin-bottom:4px"><span>${ok ? '✅' : '❌'} <b>${esc(p.name || p.sid)}</b> <span class="hint" style="margin:0">${ok ? '신청함' : '아직 신청 안 함'}</span></span><span class="grow"></span>
+        ${!ok && p.phone ? `<a class="btn sm ghost" href="tel:${esc(p.phone)}">📞</a><a class="btn sm ghost" href="sms:${esc(p.phone)}">💬</a>` : ''}</div>`; }).join('')
+      : `<p class="hint">정기점검 기록에 이름이 없어요.</p>`;
+  }
+  if (MODE === 'manage') h += `<h3>이 방 인원</h3><div class="row">${[...new Set([2,1,0,cap])].sort((a,b)=>b-a).map(n => `<button class="btn sm ${cap===n?'on':''}" data-cap="${n}">${n ? n+'명' : '점검 없음'}</button>`).join('')}</div>
     <p class="hint">혼자 쓰는 방은 1명, 빈방이나 같은 방을 계속 써서 퇴관점검이 필요 없는 방은 '점검 없음'으로 바꿔 주세요.</p>`;
   h += `<div class="row" style="margin-top:10px"><span class="grow"></span><button class="btn" data-close>닫기</button></div>`;
   showModal(h);
@@ -537,7 +592,7 @@ function renderRooms(){
   h += `<div class="card"><div class="row"><h2 style="margin:0">호실별 신청 현황</h2><span class="grow"></span>
       <button class="btn sm ${onlyMissing?'on':''}" id="tglMissing">${onlyMissing ? '전체 보기' : '미신청 있는 방만'}</button></div>
     <div class="legend" style="margin-top:8px"><span class="room full" style="padding:1px 6px">다 신청</span><span class="room part" style="padding:1px 6px">1명만</span><span class="room empty" style="padding:1px 6px">아무도 안 함</span><span class="room none" style="padding:1px 6px">점검 없음</span></div>
-    <p class="hint">방마다 2명으로 계산해요. 혼자 쓰는 방이나 빈방은 ${MODE==='manage'?'눌러서':'노트북에서'} 인원을 바꿔 주세요. 담당 호실 목록은 [설정]에서 고칠 수 있어요.</p>`;
+    <p class="hint">${S.censusAt ? `12월 정기점검 기록(${new Date(S.censusAt).getMonth()+1}/${new Date(S.censusAt).getDate()} 가져옴)으로 방별 인원을 맞췄어요. 기록에 없는 방은 2명으로 계산해요.` : `방마다 2명으로 계산해요. [가져오기] 탭의 👥 버튼으로 정기점검 기록을 가져오면 방별 인원이 자동으로 맞춰져요.`} 직접 바꾸려면 ${MODE==='manage'?'방을 눌러요':'노트북에서 바꿔요'}. 담당 호실 목록은 [설정]에서 고칠 수 있어요.</p>`;
   const floors = {};
   info.filter(x => !onlyMissing || x.st === 'part' || x.st === 'empty').forEach(x => { const f = Math.floor(x.r/100); (floors[f] = floors[f] || []).push(x); });
   Object.keys(floors).sort((a,b)=>a-b).forEach(f => {
@@ -546,8 +601,16 @@ function renderRooms(){
       fl.map(x => `<div class="room ${x.st}" data-room="${x.r}"><b>${x.r}</b><span>${x.c === 0 ? '점검 없음' : `${x.n}/${x.c}`}</span></div>`).join('') + `</div></div>`;
   });
   if (onlyMissing && !Object.keys(floors).length) h += `<p class="hint">미신청 방이 없어요 🎉</p>`;
+  const noCen = S.censusAt ? rooms.filter(r => !S.census[r] && !(r in S.caps)) : [];
+  if (noCen.length) h += `<p class="hint" style="color:var(--amber)">⚠️ 정기점검 기록에 없던 방 ${noCen.length}개: ${noCen.join(', ')}호 — 빈방이면 눌러서 '점검 없음'으로 바꿔 주세요. 관리 페이지가 여러 쪽이면 다음 쪽도 가져와 주세요.</p>`;
   if (others.length) h += `<p class="hint" style="color:var(--amber)">⚠️ 담당 호실 목록에 없는 방에서 온 신청: ${others.map(esc).join(', ')}호 → [설정]에서 담당 호실을 확인해 주세요.</p>`;
   h += `</div>`;
+  const notYet = [];
+  rooms.forEach(r => { const c = S.census[r]; if (c && roomCap(r) > 0) c.ppl.forEach(p => { if (!applied(p, r)) notYet.push({r, p}); }); });
+  if (S.censusAt) h += `<div class="card"><h2>아직 신청 안 한 사람 <span class="hint">${notYet.length}명 (정기점검 명단 기준)</span></h2>` +
+    (notYet.length ? `<div style="overflow-x:auto"><table class="list"><tr><th>호실</th><th>이름</th><th>학번</th><th></th></tr>` +
+      notYet.map(({r, p}) => `<tr><td>${esc(r)}</td><td>${esc(p.name)}</td><td>${esc(p.sid || '-')}</td><td>${p.phone ? `<a class="btn sm ghost" href="tel:${esc(p.phone)}">📞</a> <a class="btn sm ghost" href="sms:${esc(p.phone)}">💬</a>` : ''}</td></tr>`).join('') + `</table></div>`
+      : `<p class="hint">모두 신청했어요 🎉</p>`) + `<p class="hint">이름이 정기점검 때와 다르게 적혀 있으면 신청했어도 여기 남을 수 있어요.</p></div>`;
   document.getElementById('tab-rooms').innerHTML = h;
   document.getElementById('tglMissing').onclick = () => { onlyMissing = !onlyMissing; renderRooms(); };
 }
@@ -574,6 +637,17 @@ function renderImport(){
       <div class="row" style="margin-top:6px"><span class="grow"></span><button class="btn blue" id="pasteBtn">넣기</button></div>
     </details>
   </div>`;
+  const cr = S.lastCensus;
+  h += `<div class="card"><h2>👥 방별 인원 가져오기 (12월 정기점검 기록)</h2>
+    <p class="hint">정기점검 때 방마다 누가 살았는지 읽어서, 방별 인원(1명·2명)을 자동으로 맞추고 아직 신청 안 한 사람 이름을 보여줘요.</p>
+    <ol class="steps">
+      <li>아래 초록 버튼도 위와 똑같이 <b>북마크바로 끌어다 놓아요</b>.<br>
+        <a class="bm" id="bmCensus" href="#" style="background:var(--green)">👥 방 인원 가져오기</a></li>
+      <li>동장관리 페이지에서 <b>12월 정기점검 기록</b>(호실별 명단)을 열고 이 버튼을 눌러요. 여러 쪽이면 쪽마다 한 번씩.</li>
+      <li>[호실 현황] 탭이 열리면서 방 인원이 바뀌어 있어요.</li>
+    </ol>
+    ${cr ? `<p class="hint" style="color:var(--green)">마지막으로 가져옴: ${censusText(cr)}${cr.page ? ` (관리 페이지 ${esc(cr.page)}쪽)` : ''}</p>${cr.capChanged.length ? `<p class="hint">${cr.capChanged.map(esc).join(', ')}</p>` : ''}` : ''}
+  </div>`;
   h += `<div class="card"><div class="row"><h2 style="margin:0">가져온 신청 ${all.length}명</h2><span class="grow"></span>${S.total ? `<span class="hint" style="margin:0">관리 페이지 Total ${S.total}</span>` : ''}</div>
     <p class="hint">취소된 신청이 남아 있으면 [삭제]로 지워 주세요.</p>
     <div style="overflow-x:auto"><table class="list"><tr><th>호실</th><th>이름</th><th>학번</th><th>점검 시간</th><th>승인</th><th></th></tr>` +
@@ -583,11 +657,15 @@ function renderImport(){
   const bm = document.getElementById('bmLink');
   bm.setAttribute('href', bookmarklet());
   bm.addEventListener('click', e => { e.preventDefault(); toast('누르지 말고 북마크바로 끌어다 놓아 주세요'); });
+  const bc = document.getElementById('bmCensus');
+  bc.setAttribute('href', bookmarklet('census'));
+  bc.addEventListener('click', e => { e.preventDefault(); toast('누르지 말고 북마크바로 끌어다 놓아 주세요'); });
   document.getElementById('pasteBtn').onclick = () => {
     const txt = document.getElementById('pasteBox').value.trim(); if (!txt) return;
-    let rows = null, total = null, page = '';
-    try{ const j = JSON.parse(txt); rows = Array.isArray(j) ? j : j.rows; total = j.total; page = j.page; }catch(e){ rows = parseSMS(txt); }
+    let rows = null, total = null, page = '', kind = 'apply';
+    try{ const j = JSON.parse(txt); rows = Array.isArray(j) ? j : j.rows; total = j.total; page = j.page; kind = j.kind || 'apply'; }catch(e){ rows = parseSMS(txt); }
     if (!rows || !rows.length){ toast('읽을 수 있는 내용이 없어요'); return; }
+    if (kind === 'census'){ const r = importCensus(rows, page); toast('👥 ' + censusText(r)); showTab('rooms'); return; }
     const r = importRows(rows, total, page); toast(resultText(r)); showTab('cal');
   };
 }
@@ -633,6 +711,16 @@ async function handleHash(){
       toast('📥 ' + resultText(r));
     }catch(e){ toast('가져온 내용을 읽지 못했어요'); }
     showTab('cal');
+  } else if (h.startsWith('#census=')){
+    history.replaceState(null, '', location.pathname);
+    if (MODE !== 'manage'){ if (!confirm('이 기기는 보기 전용이에요. 관리용으로 바꾸고 가져올까요?')) return; MODE = 'manage'; localStorage.setItem(KMODE, MODE); }
+    try{
+      const j = JSON.parse(decodeURIComponent(h.slice(8)));
+      S = loadS(); blockedSet = new Set(S.blocked);
+      const r = importCensus(j.rows || [], j.page);
+      toast('👥 ' + censusText(r));
+    }catch(e){ toast('가져온 내용을 읽지 못했어요'); }
+    showTab('rooms');
   } else if (h.startsWith('#view=')){
     history.replaceState(null, '', location.pathname);
     if (MODE === 'manage' && list().length && !confirm('이 기기는 관리용이에요. 보기 전용으로 바꾸고 받은 내용으로 바꿀까요?\n(노트북이라면 [취소]를 누르세요)')) return;
