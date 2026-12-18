@@ -293,6 +293,8 @@ function importCensus(rows, page){
 }
 const censusText = r => `${r.rooms}개 방, ${r.people}명 읽음 → 인원 바뀐 방 ${r.capChanged.length}개`;
 // 정기점검 명단의 사람이 퇴관점검을 신청했는지 (학번 먼저, 없으면 이름으로)
+// 전화번호: 정기점검 기록에 없으면 퇴관점검 신청서의 번호로
+const phoneOf = (p, room) => p.phone || (list().find(s => (p.sid && s.sid === p.sid) || (p.name && s.name === p.name && s.room === room)) || {}).phone || '';
 const applied = (p, room) => list().some(s => (p.sid && s.sid === p.sid) || (p.name && s.name === p.name && s.room === room));
 
 function importRows(rows, total, page){
@@ -517,9 +519,9 @@ function roomModal(room){
   const cen = S.census[room];
   if (cen){
     h += `<h3>정기점검 때 이 방 사람 <span class="hint">${cen.n}명</span></h3>`;
-    h += cen.ppl.length ? cen.ppl.map(p => { const ok = applied(p, room);
-      return `<div class="row" style="margin-bottom:4px"><span>${ok ? '✅' : '❌'} <b>${esc(p.name || p.sid)}</b> <span class="hint" style="margin:0">${ok ? '신청함' : '아직 신청 안 함'}</span></span><span class="grow"></span>
-        ${!ok && p.phone ? `<a class="btn sm ghost" href="tel:${esc(p.phone)}">📞</a><a class="btn sm ghost" href="sms:${esc(p.phone)}">💬</a>` : ''}</div>`; }).join('')
+    h += cen.ppl.length ? cen.ppl.map(p => { const ok = applied(p, room), ph = phoneOf(p, room);
+      return `<div class="person" style="padding:8px"><div class="row"><span>${ok ? '✅' : '❌'} <b>${esc(p.name || p.sid)}</b> <span class="hint" style="margin:0">${ok ? '신청함' : '아직 신청 안 함'}</span></span></div>
+        <div class="row" style="margin-top:4px">${ph ? `<a class="btn sm ghost" href="tel:${esc(ph)}">📞 ${esc(fmtPhone(ph))}</a><a class="btn sm ghost" href="sms:${esc(ph)}">💬 문자</a>` : '<span class="hint" style="margin:0">전화번호 없음</span>'}</div></div>`; }).join('')
       : `<p class="hint">정기점검 기록에 이름이 없어요.</p>`;
   }
   if (MODE === 'manage') h += `<h3>이 방 인원</h3><div class="row">${[...new Set([2,1,0,cap])].sort((a,b)=>b-a).map(n => `<button class="btn sm ${cap===n?'on':''}" data-cap="${n}">${n ? n+'명' : '점검 없음'}</button>`).join('')}</div>
@@ -608,8 +610,8 @@ function renderRooms(){
   const notYet = [];
   rooms.forEach(r => { const c = S.census[r]; if (c && roomCap(r) > 0) c.ppl.forEach(p => { if (!applied(p, r)) notYet.push({r, p}); }); });
   if (S.censusAt) h += `<div class="card"><h2>아직 신청 안 한 사람 <span class="hint">${notYet.length}명 (정기점검 명단 기준)</span></h2>` +
-    (notYet.length ? `<div style="overflow-x:auto"><table class="list"><tr><th>호실</th><th>이름</th><th>학번</th><th></th></tr>` +
-      notYet.map(({r, p}) => `<tr><td>${esc(r)}</td><td>${esc(p.name)}</td><td>${esc(p.sid || '-')}</td><td>${p.phone ? `<a class="btn sm ghost" href="tel:${esc(p.phone)}">📞</a> <a class="btn sm ghost" href="sms:${esc(p.phone)}">💬</a>` : ''}</td></tr>`).join('') + `</table></div>`
+    (notYet.length ? `<div style="overflow-x:auto"><table class="list"><tr><th>호실</th><th>이름</th><th>학번</th><th>연락처</th></tr>` +
+      notYet.map(({r, p}) => `<tr><td>${esc(r)}</td><td>${esc(p.name)}</td><td>${esc(p.sid || '-')}</td><td style="white-space:nowrap">${p.phone ? `<a class="btn sm ghost" href="tel:${esc(p.phone)}">📞 ${esc(fmtPhone(p.phone))}</a> <a class="btn sm ghost" href="sms:${esc(p.phone)}">💬</a>` : '-'}</td></tr>`).join('') + `</table></div>`
       : `<p class="hint">모두 신청했어요 🎉</p>`) + `<p class="hint">이름이 정기점검 때와 다르게 적혀 있으면 신청했어도 여기 남을 수 있어요.</p></div>`;
   document.getElementById('tab-rooms').innerHTML = h;
   document.getElementById('tglMissing').onclick = () => { onlyMissing = !onlyMissing; renderRooms(); };
