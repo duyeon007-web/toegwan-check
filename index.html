@@ -89,7 +89,7 @@
   .tag.gray{background:var(--gray-soft);color:var(--sub)}
 
   /* 호실 현황 */
-  .stat{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px}
+  .stat{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:10px}
   .stat div{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center}
   .stat b{display:block;font-size:19px}
   .stat span{font-size:11px;color:var(--sub)}
@@ -193,6 +193,7 @@ let blockedSet = new Set(S.blocked);
 function save(changed = true){ if (changed) S.changedAt = Date.now(); localStorage.setItem(K, JSON.stringify(S)); }
 const saveDone = () => localStorage.setItem(KDONE, JSON.stringify(DONE));
 const list = () => Object.values(S.students);
+const isDone = s => !!(DONE[s.sid] || s.insp);
 const isBlk = st => blockedSet.has(key(st.d, snap(st.t)));
 const roomCap = r => (S.caps[r] ?? 2);
 function parseRooms(str){
@@ -229,7 +230,7 @@ function grabber(APP, KIND){
       if (!hs) continue;
       var ix = function(){ for (var a = 0; a < arguments.length; a++) for (var j = 0; j < hs.length; j++) if (hs[j].indexOf(arguments[a]) >= 0) return j; return -1; };
       var C = CEN ? {room: ix('호실','호수','방번호'), sid: ix('학번'), name: ix('이름','성명'), phone: ix('연락처','전화','휴대'), cnt: ix('인원')}
-                  : {room: ix('호실','호수','방번호'), sid: ix('학번'), name: ix('이름','성명'), phone: ix('연락처','전화','휴대'), time: ix('일시'), appr: ix('승인')};
+                  : {room: ix('호실','호수','방번호'), sid: ix('학번'), name: ix('이름','성명'), phone: ix('연락처','전화','휴대'), time: ix('일시'), appr: ix('승인'), st: ix('점검여부')};
       if (!CEN && C.time < 0) C.time = ix('점검');
       // 한 방의 두 사람이 '호실' 칸을 같이 쓰는(세로로 칸 합치기) 표도 읽을 수 있게 칸 자리를 맞춤
       var carry = [];
@@ -298,8 +299,11 @@ const phoneOf = (p, room) => p.phone || (list().find(s => (p.sid && s.sid === p.
 const applied = (p, room) => list().some(s => (p.sid && s.sid === p.sid) || (p.name && s.name === p.name && s.room === room));
 
 function importRows(rows, total, page){
-  let added = 0, same = 0, skipped = 0; const changed = [];
+  let added = 0, same = 0, skipped = 0, nores = 0, inspN = 0; const changed = [];
+  // '정기 퇴관 점검' 페이지(점검여부 칸이 있음)에서 왔는지, '퇴관 신청 목록'에서 왔는지
+  const src = rows.some(r => String(r.st || '').trim()) ? 'check' : 'apply';
   rows.forEach(r => {
+    if (!/\d/.test(String(r.time || ''))){ if (src === 'check') nores++; else skipped++; return; } // 요청 일시가 비어 있음 = 미신청
     const m = String(r.time || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2})/);
     if (!m || +m[2] !== MONTH){ skipped++; return; }
     const d = +m[3], t = (+m[4])*60 + (+m[5]);
@@ -309,23 +313,29 @@ function importRows(rows, total, page){
     let apprText = String(r.appr || '').trim();
     let ok = apprText ? (/승인/.test(apprText) && !/미승인|불승인|대기|취소|반려|거절/.test(apprText)) : null;
     if (!apprText && ex){ apprText = ex.apprText; ok = ex.ok; }
-    const rec = {sid, name, room, phone: String(r.phone || '').replace(/\D/g, ''), d, t, apprText, ok, seen: Date.now()};
+    const stText = String(r.st || '').trim();
+    const insp = stText ? (/완료/.test(stText) && !/미/.test(stText)) : !!(ex && ex.insp);
+    if (insp) inspN++;
+    const rec = {sid, name, room, phone: String(r.phone || '').replace(/\D/g, ''), d, t, apprText, ok, insp, seen: Date.now()};
     if (!ex){ S.students[sid] = rec; added++; return; }
     const diffs = [];
     if (ex.d !== d || ex.t !== t) diffs.push(`시간 ${fmt(ex.d, ex.t)} → ${fmt(d, t)}`);
     if (ex.ok !== ok && ok !== null) diffs.push(ok ? '승인됨' : '승인 안 됨');
+    if (insp && !ex.insp) diffs.push('점검 완료됨');
     S.students[sid] = rec;
     if (diffs.length) changed.push(`${room}호 ${name}: ${diffs.join(', ')}`); else same++;
   });
-  if (total) S.total = total;
+  if (total){ if (src === 'check') S.totalCheck = nores ? null : total; else S.total = total; }
   S.lastImport = Date.now();
-  S.lastResult = {at: Date.now(), found: rows.length, added, changed, same, skipped, page};
+  S.lastResult = {at: Date.now(), found: rows.length, added, changed, same, skipped, page, src, nores, inspN};
   save();
   return S.lastResult;
 }
 function resultText(r){
   if (!r) return '';
   let s = `${r.found}명 읽음 → 새로 ${r.added}명, 바뀜 ${r.changed.length}명, 그대로 ${r.same}명`;
+  if (r.src === 'check') s += ` (그중 점검완료 ${r.inspN}명)`;
+  if (r.nores) s += `, 미신청 ${r.nores}명은 달력에 안 넣음`;
   if (r.skipped) s += `, 날짜를 못 읽음 ${r.skipped}명`;
   return s;
 }
@@ -348,8 +358,8 @@ function parseSMS(text){
 const b64u = bytes => { let s = ''; bytes.forEach(b => s += String.fromCharCode(b)); return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); };
 const unb64u = str => { const s = atob(str.replace(/-/g,'+').replace(/_/g,'/')); return Uint8Array.from(s, c => c.charCodeAt(0)); };
 async function packView(){
-  const data = {s: list().map(x => [x.sid, x.room, x.name, x.phone, x.d, x.t, x.ok === null ? 2 : x.ok ? 1 : 0, x.apprText]),
-    b: S.blocked, c: S.caps, r: S.rooms, tot: S.total, at: Date.now(),
+  const data = {s: list().map(x => [x.sid, x.room, x.name, x.phone, x.d, x.t, x.ok === null ? 2 : x.ok ? 1 : 0, x.apprText, x.insp ? 1 : 0]),
+    b: S.blocked, c: S.caps, r: S.rooms, tot: S.total, totc: S.totalCheck, at: Date.now(),
     cen: Object.fromEntries(Object.entries(S.census).map(([k, v]) => [k, [v.n, v.ppl.map(p => [p.sid, p.name, p.phone])]]))};
   const raw = new TextEncoder().encode(JSON.stringify(data));
   if (typeof CompressionStream === 'undefined') return 'J' + b64u(raw);
@@ -361,8 +371,8 @@ async function unpackView(str){
   if (str[0] === 'Z') bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
   const data = JSON.parse(new TextDecoder().decode(bytes));
   const s = defS();
-  data.s.forEach(a => { s.students[a[0]] = {sid:a[0], room:a[1], name:a[2], phone:a[3], d:a[4], t:a[5], ok: a[6] === 2 ? null : !!a[6], apprText:a[7]}; });
-  s.blocked = data.b || []; s.caps = data.c || {}; s.rooms = data.r || s.rooms; s.total = data.tot; s.lastImport = data.at; s.sentAt = data.at;
+  data.s.forEach(a => { s.students[a[0]] = {sid:a[0], room:a[1], name:a[2], phone:a[3], d:a[4], t:a[5], ok: a[6] === 2 ? null : !!a[6], apprText:a[7], insp: !!a[8]}; });
+  s.blocked = data.b || []; s.caps = data.c || {}; s.rooms = data.r || s.rooms; s.total = data.tot; s.totalCheck = data.totc; s.lastImport = data.at; s.sentAt = data.at;
   Object.entries(data.cen || {}).forEach(([k, v]) => { s.census[k] = {n: v[0], ppl: v[1].map(a => ({sid: a[0], name: a[1], phone: a[2]}))}; });
   return s;
 }
@@ -419,7 +429,7 @@ function render(){
 /* ===== 확인할 것 (불가 시간·승인 누락) ===== */
 function checks(){
   const T = todayD();
-  const fut = list().filter(s => s.d >= T && !DONE[s.sid]).sort((a,b) => a.d-b.d || a.t-b.t || a.room-b.room);
+  const fut = list().filter(s => s.d >= T && !isDone(s)).sort((a,b) => a.d-b.d || a.t-b.t || a.room-b.room);
   return {
     blk: fut.filter(s => inWindow(s.d, s.t) && isBlk(s)),
     out: fut.filter(s => !inWindow(s.d, s.t)),
@@ -441,7 +451,7 @@ function checksHTML(){
 /* ===== 달력 ===== */
 let showPast = false;
 function chipClass(arr){
-  if (arr.every(s => DONE[s.sid])) return 'done';
+  if (arr.every(isDone)) return 'done';
   if (arr.some(s => !inWindow(s.d, s.t) || isBlk(s))) return 'bad';
   if (arr.some(s => s.ok === false)) return 'pend';
   return '';
@@ -494,12 +504,16 @@ document.getElementById('tab-cal').addEventListener('click', e => {
     S.blocked = [...blockedSet]; save(); render(); }
 });
 function importBanner(){
-  const r = S.lastResult; const n = list().length;
+  const r = S.lastResult;
+  const chk = r.src === 'check', tot = chk ? S.totalCheck : S.total;
+  const n = chk ? list().length : list().filter(s => !s.insp).length;
   let h = `<div class="card" style="border-color:var(--blue)"><h2>📥 가져왔어요</h2><p style="margin:0 0 6px">${resultText(r)}${r.page ? ` <span class="hint">(관리 페이지 ${esc(r.page)}쪽)</span>` : ''}</p>`;
   if (r.changed.length) h += `<ul style="margin:0 0 6px;padding-left:18px;font-size:14px">${r.changed.map(c => `<li>${esc(c)}</li>`).join('')}</ul>`;
-  if (S.total && n < S.total) h += `<p class="hint" style="color:var(--amber)"><b>관리 페이지 전체 ${S.total}명 중 ${n}명</b>을 가져왔어요. 관리 페이지에서 다음 쪽으로 넘기고 버튼을 한 번 더 눌러 주세요.</p>`;
-  else if (S.total && n > S.total) h += `<p class="hint" style="color:var(--amber)">달력에는 ${n}명인데 관리 페이지는 ${S.total}명이에요. 취소된 신청이 있을 수 있어요. [가져오기] 탭 아래 목록에서 지워 주세요.</p>`;
-  else if (S.total) h += `<p class="hint">관리 페이지 전체 ${S.total}명을 모두 가져왔어요 👍</p>`;
+  const what = chk ? '신청' : '아직 점검 안 받은 신청';
+  if (r.nores) h += `<p class="hint">'미신청 포함'이 켜져 있어서 전체 수 비교는 건너뛰었어요. 미신청자는 [호실 현황] 탭에서 확인해요.</p>`;
+  else if (tot && n < tot) h += `<p class="hint" style="color:var(--amber)"><b>관리 페이지 ${what} ${tot}명 중 ${n}명</b>을 가져왔어요. 관리 페이지에서 다음 쪽으로 넘기고 버튼을 한 번 더 눌러 주세요.</p>`;
+  else if (tot && n > tot) h += `<p class="hint" style="color:var(--amber)">달력에는 ${what} ${n}명인데 관리 페이지는 ${tot}명이에요. 취소된 신청이 있을 수 있어요. [가져오기] 탭 아래 목록에서 지워 주세요.</p>`;
+  else if (tot) h += `<p class="hint">관리 페이지 ${what} ${tot}명을 모두 가져왔어요 👍</p>`;
   return h + `</div>`;
 }
 
@@ -513,7 +527,7 @@ function roomModal(room){
         ${s.ok === false ? `<span class="tag amber">${esc(s.apprText || '승인 전')}</span>` : s.ok ? `<span class="tag gray">${esc(s.apprText)}</span>` : ''}</div>
       <div style="margin:4px 0">${fmt(s.d, s.t)} ${!inWindow(s.d,s.t) ? '<span class="tag red">점검 시간 밖</span>' : isBlk(s) ? '<span class="tag red">내가 안 되는 시간</span>' : ''}</div>
       <div class="row">${s.phone ? `<a class="btn sm ghost" href="tel:${esc(s.phone)}">📞 ${esc(fmtPhone(s.phone))}</a><a class="btn sm ghost" href="sms:${esc(s.phone)}">💬 문자</a>` : ''}
-        <span class="grow"></span><label class="hint" style="margin:0"><input type="checkbox" data-done="${esc(s.sid)}" ${DONE[s.sid]?'checked':''}> 점검 완료</label>
+        <span class="grow"></span><label class="hint" style="margin:0"><input type="checkbox" data-done="${esc(s.sid)}" ${isDone(s)?'checked':''} ${s.insp?'disabled':''}> 점검 완료${s.insp ? ' (관리 페이지)' : ''}</label>
         ${MODE==='manage' ? `<button class="btn sm ghost" style="color:var(--red)" data-del="${esc(s.sid)}">삭제</button>` : ''}</div>
     </div>`).join('') : `<p class="hint">아직 신청한 사람이 없어요.</p>`;
   const cen = S.census[room];
@@ -546,7 +560,7 @@ function renderToday(){
   if (!days.length){ document.getElementById('tab-today').innerHTML = h + `<p class="hint">잡힌 점검이 없어요.</p></div>`; return; }
   h += `<div class="daypick">${days.map(d => { const n = all.filter(s => s.d === d).length; return `<button data-pick="${d}" class="${d===todayPick?'on':''}">${d===T?'오늘 ':''}12/${d}(${WD[wd(d)]}) ${n}명</button>`; }).join('')}</div>`;
   const dayAll = all.filter(s => s.d === todayPick);
-  const done = dayAll.filter(s => DONE[s.sid]).length;
+  const done = dayAll.filter(isDone).length;
   h += `<div class="row"><b>완료 ${done} / ${dayAll.length}명</b><span class="grow"></span><span class="hint" style="margin:0">방에 체크하면 그 방 사람 모두 완료돼요</span></div>
     <div class="prog"><i style="width:${dayAll.length ? done/dayAll.length*100 : 0}%"></i></div></div>`;
   const times = [...new Set(dayAll.map(s => snap(s.t)))].sort((a,b) => a-b);
@@ -555,7 +569,7 @@ function renderToday(){
     const blk = blockedSet.has(key(todayPick, t)), out = !inWindow(todayPick, t);
     h += `<div class="grp"><div class="grp-h">${hm(t)} <span class="hint" style="margin:0;font-weight:400">${here.length}명 · 층 순서</span>${blk ? '<span class="tag red">내가 안 되는 시간</span>' : ''}${out ? '<span class="tag red">점검 시간 밖</span>' : ''}</div>`;
     byRoom(here).forEach(g => {
-      const allDone = g.every(s => DONE[s.sid]);
+      const allDone = g.every(isDone);
       const pend = g.some(s => s.ok === false);
       const ph = g.find(s => s.phone);
       h += `<label class="stop ${allDone?'done':''}"><input type="checkbox" data-roomdone="${g.map(s => esc(s.sid)).join(',')}" ${allDone?'checked':''}>
@@ -590,7 +604,7 @@ function renderRooms(){
     return {r, c, n, st};
   });
   const others = [...new Set(all.map(s => s.room))].filter(r => !rooms.includes(r));
-  let h = `<div class="stat"><div><b>${cap}</b><span>점검 대상</span></div><div><b>${all.length}</b><span>신청</span></div><div><b style="color:var(--red)">${missing}</b><span>아직 미신청</span></div><div><b>${empty}</b><span>아무도 안 한 방</span></div></div>`;
+  let h = `<div class="stat"><div><b>${cap}</b><span>점검 대상</span></div><div><b>${all.length}</b><span>신청</span></div><div><b style="color:var(--green)">${all.filter(isDone).length}</b><span>점검 완료</span></div><div><b style="color:var(--red)">${missing}</b><span>아직 미신청</span></div><div><b>${empty}</b><span>아무도 안 한 방</span></div></div>`;
   h += `<div class="card"><div class="row"><h2 style="margin:0">호실별 신청 현황</h2><span class="grow"></span>
       <button class="btn sm ${onlyMissing?'on':''}" id="tglMissing">${onlyMissing ? '전체 보기' : '미신청 있는 방만'}</button></div>
     <div class="legend" style="margin-top:8px"><span class="room full" style="padding:1px 6px">다 신청</span><span class="room part" style="padding:1px 6px">1명만</span><span class="room empty" style="padding:1px 6px">아무도 안 함</span><span class="room none" style="padding:1px 6px">점검 없음</span></div>
@@ -629,7 +643,7 @@ function renderImport(){
       <li>노트북 크롬에서 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>를 눌러 <b>북마크바</b>가 보이게 해요.</li>
       <li>아래 파란 버튼을 마우스로 <b>끌어서 북마크바에 놓아요</b>. 누르지 말고 끌어다 놓아야 해요.<br>
         <a class="bm" id="bmLink" href="#">📥 퇴관점검 가져오기</a></li>
-      <li>동장관리 페이지에서 <b>신청자 목록</b>을 열고, 북마크바의 <b>📥 퇴관점검 가져오기</b>를 눌러요.</li>
+      <li>동장관리 페이지에서 <b>정기 퇴관 점검</b> 화면(점검여부 '전체', '미신청 포함' 체크 해제)을 열고, 북마크바의 <b>📥 퇴관점검 가져오기</b>를 눌러요. 이 화면에는 점검을 이미 받은 사람도 나와서 점검완료/미점검까지 함께 가져와요.<br><span class="hint">퇴관 신청 목록 화면에서 눌러도 되지만, 그 화면에는 점검을 받은 사람이 빠져 있어요.</span></li>
       <li>이 달력이 열리면서 자동으로 정리돼요. 목록이 2쪽 이상이면 <b>다음 쪽으로 넘기고 한 번 더</b> 눌러요.</li>
     </ol>
     <p class="hint">관리 페이지에서 시간을 바꾸거나 승인한 뒤에 다시 누르면 달력도 새 내용으로 바뀌어요. 학번으로 같은 사람을 찾기 때문에 겹치지 않아요.</p>
@@ -652,8 +666,8 @@ function renderImport(){
   </div>`;
   h += `<div class="card"><div class="row"><h2 style="margin:0">가져온 신청 ${all.length}명</h2><span class="grow"></span>${S.total ? `<span class="hint" style="margin:0">관리 페이지 Total ${S.total}</span>` : ''}</div>
     <p class="hint">취소된 신청이 남아 있으면 [삭제]로 지워 주세요.</p>
-    <div style="overflow-x:auto"><table class="list"><tr><th>호실</th><th>이름</th><th>학번</th><th>점검 시간</th><th>승인</th><th></th></tr>` +
-    all.map(s => `<tr><td>${esc(s.room)}</td><td>${esc(s.name)}</td><td>${esc(s.sid.includes('@') ? '-' : s.sid)}</td><td>${fmt(s.d,s.t)}</td><td>${s.ok === null ? '-' : esc(s.apprText)}</td><td><button class="btn sm ghost" style="color:var(--red)" data-del="${esc(s.sid)}">삭제</button></td></tr>`).join('') +
+    <div style="overflow-x:auto"><table class="list"><tr><th>호실</th><th>이름</th><th>학번</th><th>점검 시간</th><th>승인</th><th>점검</th><th></th></tr>` +
+    all.map(s => `<tr><td>${esc(s.room)}</td><td>${esc(s.name)}</td><td>${esc(s.sid.includes('@') ? '-' : s.sid)}</td><td>${fmt(s.d,s.t)}</td><td>${s.ok === null ? '-' : esc(s.apprText)}</td><td>${s.insp ? '완료' : ''}</td><td><button class="btn sm ghost" style="color:var(--red)" data-del="${esc(s.sid)}">삭제</button></td></tr>`).join('') +
     `</table></div></div>`;
   document.getElementById('tab-import').innerHTML = h;
   const bm = document.getElementById('bmLink');
